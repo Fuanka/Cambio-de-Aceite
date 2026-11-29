@@ -15,6 +15,9 @@ namespace Business.Interfaces
         Mecanico? ObtenerMecanico(int id);
         IReadOnlyCollection<Repuesto> ObtenerRepuestos();
         Repuesto? ObtenerRepuesto(string codigo);
+        void AgregarMecanico(Mecanico mecanico);
+        void AgregarServicio(Servicio servicio);
+        void AgregarRepuesto(Repuesto repuesto);
 
         /// <summary>Guarda los cambios de stock de un repuesto (con SQLite hará el UPDATE).</summary>
         void ActualizarRepuesto(Repuesto repuesto);

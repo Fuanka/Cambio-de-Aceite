@@ -38,8 +38,24 @@ namespace Business.Mapeos
                                                            g.KilometrajeLimite, g.Anulada)).ToList());
 
         public static OrdenDto ADto(OrdenDeTrabajo o)
-            => new(o.Id, o.ClienteId, o.MotocicletaId, o.KilometrajeIngreso, o.FechaIngreso, o.FechaCotizacion,
-                   o.FechaEntregaPrometida, o.FechaEntregaReal, o.Estado, o.NumeroAutorizacionExterna, o.ValorTotal,
-                   o.Lineas.Select(l => ADto(l)).ToList());
+        => new(
+            o.Id,
+            o.ClienteId,
+            o.MotocicletaId,
+            o.KilometrajeIngreso,
+            o.FechaIngreso,
+            o.FechaCotizacion,
+            o.FechaEntregaPrometida,
+            o.FechaEntregaReal,
+            o.Estado,
+            o.NumeroAutorizacionExterna,
+            o.ValorTotal,
+            o.Lineas.Select(l => ADto(l)).ToList(),
+            o.EsOrdenDeGarantia,
+            o.OrdenOrigenGarantiaId,
+            o.ValorDiagnostico,
+            o.HistorialEstados.ToList(),
+            o.Incidentes.ToList()
+        );
     }
 }

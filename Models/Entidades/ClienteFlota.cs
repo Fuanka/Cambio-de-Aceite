@@ -41,5 +41,16 @@ namespace Models.Entidades
                 throw new ReglaNegocioException("El valor del cargo no puede ser negativo.");
             SaldoUtilizado += valor;
         }
+        public decimal ObtenerCupoDisponibleEfectivo()
+        {
+            if (TieneFacturasVencidas) return 0m;
+            return Math.Max(0m, CupoCredito - SaldoUtilizado);
+        }
+
+        public bool PuedeAbrirOrdenConValor(decimal valorEstimado)
+        {
+            if (TieneFacturasVencidas) return false;
+            return (SaldoUtilizado + valorEstimado) <= CupoCredito;
+        }
     }
 }

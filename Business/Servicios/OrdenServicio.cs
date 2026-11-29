@@ -50,7 +50,6 @@ namespace Business.Servicios
                 if (ordenes.ObtenerTodos().Any(o => o.MotocicletaId == moto.Id && o.EstaAbierta))
                     throw new ConflictoException("La motocicleta ya tiene una orden abierta sin cerrar.");
 
-                // Cada tipo de cliente decide qué lo bloquea (convenio sin número, flota sin cupo...).|
                 cliente.ValidarPuedeAbrirOrden(dto.NumeroAutorizacionExterna);
 
                 var ahora = DateTime.Now;
@@ -64,10 +63,9 @@ namespace Business.Servicios
                     var mecanico = catalogo.ObtenerMecanico(l.MecanicoId)
                         ?? throw new NoEncontradoException($"No existe el mecánico {l.MecanicoId}.");
 
-                    // El dominio valida que el mecánico esté disponible y tenga el nivel.
                     var linea = new LineaServicio(orden.Lineas.Count + 1, servicio, mecanico, l.Diagnostico);
 
-                    foreach (var r in l.Repuestos ?? new List<RepuestoOrdenDto>())
+                    foreach (var r in ObtenerRepuestosDeLinea(l))
                     {
                         var repuesto = catalogo.ObtenerRepuesto(r.Codigo)
                             ?? throw new NoEncontradoException($"No existe el repuesto {r.Codigo}.");
@@ -82,7 +80,6 @@ namespace Business.Servicios
                     orden.AgregarLinea(linea);
                 }
 
-                // Calcula valor y fecha prometida; si no necesita autorización, queda Autorizada.
                 orden.Cotizar(cliente, calendario, ahora);
 
                 moto.ActualizarKilometraje(dto.KilometrajeIngreso);
@@ -190,6 +187,111 @@ namespace Business.Servicios
                 orden.MarcarEnEsperaDeRepuesto();
             else if (!faltan && orden.Estado == EstadoOrden.EnEsperaDeRepuesto)
                 orden.Reanudar();
+        }
+        // 1. Agregar servicio adicional en ejecución (retrocede a Cotizada con rastro y valida > 10 %)
+        public OrdenDto AgregarServicioAdicional(int ordenId, LineaOrdenDto nuevaLineaDto, string usuario, RolUsuario rol, string motivo)
+            => Ejecutar(ordenId, orden =>
+            {
+                var cliente = clientes.ObtenerPorId(orden.ClienteId)
+                    ?? throw new NoEncontradoException($"No existe el cliente {orden.ClienteId}.");
+                var servicio = catalogo.ObtenerServicio(nuevaLineaDto.CodigoServicio)
+                    ?? throw new NoEncontradoException($"No existe el servicio {nuevaLineaDto.CodigoServicio}.");
+                var mecanico = catalogo.ObtenerMecanico(nuevaLineaDto.MecanicoId)
+                    ?? throw new NoEncontradoException($"No existe el mecánico {nuevaLineaDto.MecanicoId}.");
+
+                var linea = new LineaServicio(orden.Lineas.Count + 1, servicio, mecanico, nuevaLineaDto.Diagnostico);
+                foreach (var r in ObtenerRepuestosDeLinea(nuevaLineaDto))
+                {
+                    var repuesto = catalogo.ObtenerRepuesto(r.Codigo)
+                        ?? throw new NoEncontradoException($"No existe el repuesto {r.Codigo}.");
+                    linea.AgregarRepuesto(repuesto, r.Cantidad);
+                }
+
+                orden.AgregarLinea(linea, usuario, rol, motivo);
+                orden.Cotizar(cliente, calendario, DateTime.Now, usuario, rol);
+            });
+
+        // 2. Cierre automático por vencimiento de cotización (> 5 días hábiles) cobrando diagnóstico
+        public OrdenDto CerrarPorVencimientoCotizacion(int ordenId, decimal valorDiagnostico, string usuario, RolUsuario rol)
+            => Ejecutar(ordenId, orden =>
+            {
+                if (!orden.CotizacionVencida(calendario, DateTime.Now))
+                    throw new ReglaNegocioException("La cotización aún no ha cumplido los 5 días hábiles.");
+
+                orden.CerrarSinEjecutar("Cotización vencida (más de 5 días hábiles sin autorización).", valorDiagnostico, usuario, rol);
+            });
+
+        // 3. Crear orden de garantía sin costo vinculada a una orden original (repuesto defectuoso o reclamo)
+        public OrdenDto CrearOrdenGarantia(int ordenOriginalId, int kilometrajeActual, bool intervenidaPorOtroTaller,
+            List<LineaOrdenDto> lineasReclamo, string usuario, RolUsuario rol)
+        {
+            lock (Candado)
+            {
+                var consulta = ConsultarGarantias(ordenOriginalId, kilometrajeActual, DateTime.Now, intervenidaPorOtroTaller);
+                if (!consulta.Evaluaciones.Any(e => e.Vigente))
+                    throw new ReglaNegocioException("Ninguna garantía de la orden original se encuentra vigente.");
+
+                var original = BuscarOrden(ordenOriginalId);
+                var cliente = clientes.ObtenerPorId(original.ClienteId)!;
+                var moto = motos.ObtenerPorId(original.MotocicletaId)!;
+
+                var ordenGarantia = new OrdenDeTrabajo(
+                    ordenes.SiguienteId(), cliente.Id, moto.Id, kilometrajeActual, DateTime.Now,
+                    ordenOrigenGarantiaId: original.Id);
+
+                foreach (var l in lineasReclamo)
+                {
+                    var servicio = catalogo.ObtenerServicio(l.CodigoServicio)
+                        ?? throw new NoEncontradoException($"No existe el servicio {l.CodigoServicio}.");
+                    var mecanico = catalogo.ObtenerMecanico(l.MecanicoId)
+                        ?? throw new NoEncontradoException($"No existe el mecánico {l.MecanicoId}.");
+
+                    var linea = new LineaServicio(ordenGarantia.Lineas.Count + 1, servicio, mecanico, l.Diagnostico);
+                    ordenGarantia.AgregarLinea(linea, usuario, rol, $"Reclamo por garantía de orden #{original.Id}");
+                }
+
+                ordenGarantia.Cotizar(cliente, calendario, DateTime.Now, usuario, rol);
+                ordenes.Agregar(ordenGarantia);
+                return Mapeador.ADto(ordenGarantia);
+            }
+        }
+
+        // 4. Registrar incidente en el taller sin cobro al cliente
+        public OrdenDto RegistrarIncidente(int ordenId, string descripcionDano, string responsable, decimal costoAsumido)
+            => Ejecutar(ordenId, orden => orden.RegistrarIncidenteTaller(descripcionDano, responsable, costoAsumido));
+
+        // 5. Reasignar mecánico conservando historial
+        public OrdenDto ReasignarMecanico(int ordenId, int lineaId, int nuevoMecanicoId, string usuario, RolUsuario rol, string motivo)
+            => Ejecutar(ordenId, orden =>
+            {
+                var mecanico = catalogo.ObtenerMecanico(nuevoMecanicoId)
+                    ?? throw new NoEncontradoException($"No existe el mecánico {nuevoMecanicoId}.");
+                orden.ReasignarMecanico(lineaId, mecanico, usuario, rol, motivo);
+            });
+
+        private List<RepuestoOrdenDto> ObtenerRepuestosDeLinea(LineaOrdenDto l)
+        {
+            if (l.Repuestos is { Count: > 0 })
+                return l.Repuestos;
+
+            return l.CodigoServicio.ToUpperInvariant() switch
+            {
+                "PREV-01" => new List<RepuestoOrdenDto>
+                {
+                    new("ACE-01", 1, true),
+                    new("FIL-01", 1, true)
+                },
+                "COR-01" => new List<RepuestoOrdenDto>
+                {
+                    new("PAS-01", 1, true)
+                },
+                "COR-02" => new List<RepuestoOrdenDto>
+                {
+                    new("ACE-01", 1, true),
+                    new("FIL-01", 1, true)
+                },
+                _ => new List<RepuestoOrdenDto>() 
+            };
         }
     }
 }

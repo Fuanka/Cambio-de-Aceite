@@ -1,4 +1,5 @@
 using Business.DTOs.Orden;
+using Models.Enumeraciones;
 
 namespace Business.Interfaces
 {
@@ -13,6 +14,12 @@ namespace Business.Interfaces
         OrdenDto Terminar(int id);
         OrdenDto Entregar(int id, int? kilometrajeEntrega);
         OrdenDto CerrarSinEjecutar(int id, string motivo);
+        OrdenDto AgregarServicioAdicional(int ordenId, LineaOrdenDto nuevaLineaDto, string usuario, RolUsuario rol, string motivo);
+        OrdenDto CerrarPorVencimientoCotizacion(int ordenId, decimal valorDiagnostico, string usuario, RolUsuario rol);
+        OrdenDto CrearOrdenGarantia(int ordenOriginalId, int kilometrajeActual, bool intervenidaPorOtroTaller, List<LineaOrdenDto> lineasReclamo, string usuario, RolUsuario rol);
+        OrdenDto RegistrarIncidente(int ordenId, string descripcionDano, string responsable, decimal costoAsumido);
+        OrdenDto ReasignarMecanico(int ordenId, int lineaId, int nuevoMecanicoId, string usuario, RolUsuario rol, string motivo);
         ConsultaGarantiaDto ConsultarGarantias(int id, int kilometrajeActual, DateTime? fechaReclamo, bool intervenidaPorOtroTaller);
+
     }
 }

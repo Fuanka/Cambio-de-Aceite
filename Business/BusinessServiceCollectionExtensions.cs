@@ -17,6 +17,7 @@ namespace Business
             services.AddScoped<IMotocicletaServicio, MotocicletaServicio>();
             services.AddScoped<IOrdenServicio, OrdenServicio>();
             services.AddScoped<ICatalogoServicio, CatalogoServicio>();
+            services.AddScoped<ReporteServicio>();
             return services;
         }
     }

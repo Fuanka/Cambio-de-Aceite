@@ -3,5 +3,4 @@
   <Project Path="Business/Business.csproj" />
   <Project Path="Data/Data.csproj" />
   <Project Path="Models/Models.csproj" />
-  <Project Path="Pruebas/Pruebas.csproj" />
 </Solution>

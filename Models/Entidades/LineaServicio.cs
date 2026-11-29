@@ -38,6 +38,30 @@ namespace Models.Entidades
             Autorizada = !servicio.RequiereAutorizacion;
         }
 
+        // Solo para reconstruir desde la base de datos. No revalida al mecánico: si hoy está incapacitado,
+        // la línea que ya existía no deja de existir.
+        private LineaServicio(int id, Servicio servicio, Mecanico mecanico, string diagnostico, bool autorizada,
+                              DateTime? fechaAutorizacion, DateTime? fechaEjecucion)
+        {
+            Id = id;
+            Servicio = servicio;
+            Mecanico = mecanico;
+            Diagnostico = diagnostico;
+            Autorizada = autorizada;
+            FechaAutorizacion = fechaAutorizacion;
+            FechaEjecucion = fechaEjecucion;
+        }
+
+        public static LineaServicio Restaurar(int id, Servicio servicio, Mecanico mecanico, string diagnostico, bool autorizada,
+                                              DateTime? fechaAutorizacion, DateTime? fechaEjecucion,
+                                              IEnumerable<UsoRepuesto> repuestos, IEnumerable<Garantia> garantias)
+        {
+            var linea = new LineaServicio(id, servicio, mecanico, diagnostico, autorizada, fechaAutorizacion, fechaEjecucion);
+            linea._repuestos.AddRange(repuestos);
+            linea._garantias.AddRange(garantias);
+            return linea;
+        }
+
         public void RegistrarDiagnostico(string diagnostico)
         {
             if (string.IsNullOrWhiteSpace(diagnostico))
@@ -69,16 +93,54 @@ namespace Models.Entidades
         public decimal CalcularCostoManoDeObra() => Servicio.MinutosEstimados / 60m * Mecanico.TarifaPorHora;
 
         public decimal CalcularCostoRepuestos() => _repuestos.Sum(r => r.Subtotal);
-
-        /// <summary>Crea la garantía del servicio (si su familia la tiene). Se llama al entregar la moto.</summary>
+        /// <summary>Crea la garantía del servicio y las garantías de fabricante mayores para repuestos.</summary>
         public void GenerarGarantias(int ordenId, DateTime fechaEntrega, int kilometrajeEntrega)
         {
             _garantias.Clear();
-            if (!Servicio.TieneGarantia) return;
 
-            _garantias.Add(new Garantia(_garantias.Count + 1, ordenId, Id, fechaEntrega,
-                Servicio.DiasGarantia, kilometrajeEntrega, Servicio.KilometrosGarantia,
-                "Vence por tiempo o por kilometraje, lo que ocurra primero"));
+            int diasServicio = Servicio.TieneGarantia ? Servicio.DiasGarantia : 0;
+            int kmServicio = Servicio.TieneGarantia ? Servicio.KilometrosGarantia : 0;
+
+            if (Servicio.TieneGarantia)
+            {
+                _garantias.Add(new Garantia(_garantias.Count + 1, ordenId, Id, fechaEntrega,
+                    diasServicio, kilometrajeEntrega, kmServicio,
+                    "Vence por tiempo o por kilometraje, lo que ocurra primero"));
+            }
+
+            foreach (var uso in _repuestos)
+            {
+                var rep = uso.Repuesto;
+                bool tieneGarantiaFabMayor =
+                    (rep.GarantiaFabricanteDias.HasValue && rep.GarantiaFabricanteDias.Value > diasServicio) ||
+                    (rep.GarantiaFabricanteKm.HasValue && rep.GarantiaFabricanteKm.Value > kmServicio);
+
+                if (tieneGarantiaFabMayor)
+                {
+                    var (diasFinal, kmFinal) = Garantia.CalcularCoberturaEfectiva(
+                        diasServicio, kmServicio, rep.GarantiaFabricanteDias, rep.GarantiaFabricanteKm);
+
+                    _garantias.Add(new Garantia(_garantias.Count + 1, ordenId, Id, fechaEntrega,
+                        diasFinal, kilometrajeEntrega, kmFinal,
+                        $"Garantía de fabricante prevalece para repuesto {rep.Codigo} ({rep.Nombre})")
+                    {
+                        CodigoRepuestoCubierto = rep.Codigo
+                    });
+                }
+            }
         }
+
+        public void ReasignarMecanico(Mecanico nuevoMecanico)
+        {
+            if (nuevoMecanico is null)
+                throw new ReglaNegocioException("El nuevo mecánico es obligatorio.");
+
+            if (!nuevoMecanico.PuedeEjecutar(Servicio))
+                throw new ReglaNegocioException(
+                    $"El mecánico {nuevoMecanico.Nombre} no está disponible o no tiene el nivel requerido ({Servicio.NivelRequerido}) para '{Servicio.Nombre}'.");
+
+            Mecanico = nuevoMecanico;
+        }
+
     }
 }

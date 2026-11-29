@@ -11,5 +11,13 @@ namespace Models.Entidades
 
         // El particular siempre autoriza él mismo lo que se le cotiza.
         public override bool AutorizaSinConsulta(decimal valor) => false;
+
+        public bool RequiereReautorizacionPorExceso(decimal valorCotizadoOriginal, decimal nuevoValorCotizado)
+        {
+            if (valorCotizadoOriginal <= 0) return true;
+            decimal porcentajeIncremento = (nuevoValorCotizado - valorCotizadoOriginal) / valorCotizadoOriginal;
+            return porcentajeIncremento > 0.10m; // Más del 10 % exige nueva autorización por escrito
+        }
     }
+
 }
