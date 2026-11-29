@@ -36,5 +36,11 @@ namespace Data.Repositorios
         public Repuesto? ObtenerRepuesto(string codigo) => _repuestos.FirstOrDefault(x => x.Codigo.Equals(codigo, StringComparison.OrdinalIgnoreCase));
 
         public void ActualizarRepuesto(Repuesto repuesto) { } // con SQLite aquí va el UPDATE del stock
+
+        public void AgregarServicio(Servicio servicio) => _servicios.Add(servicio);
+
+        public void AgregarMecanico(Mecanico mecanico) => _mecanicos.Add(mecanico);
+
+        public void AgregarRepuesto(Repuesto repuesto) => _repuestos.Add(repuesto);
     }
 }

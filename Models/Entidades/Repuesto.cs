@@ -27,6 +27,11 @@ namespace Models.Entidades
         public int UnidadesVendidasUltimoTrimestre { get; private set; }
         public OrigenRepuesto Origen { get; }
         public int DiasEspera => DiasEsperaPorOrigen[Origen];
+        public int? GarantiaFabricanteDias { get; set; }
+        public int? GarantiaFabricanteKm { get; set; }
+        public string? CodigoRepuestoEquivalente { get; set; } // Para reemplazos cuando está Descontinuado
+        public bool Descontinuado { get; set; }
+        public bool TienePedidoEnCurso { get; set; }
 
         public Repuesto(string codigo, string nombre, decimal precioCosto, decimal precioVenta, int cantidadStock, int stockMinimo = 2, int unidadesVendidasUltimoTrimestre = 0, OrigenRepuesto origen = OrigenRepuesto.BodegaLocal)
         {
@@ -66,5 +71,25 @@ namespace Models.Entidades
 
         public bool BajoMinimo => CantidadStock < StockMinimo;
         public bool BajaRotacion => UnidadesVendidasUltimoTrimestre < 1;
+
+        public EstadoRepuesto Estado => ObtenerEstado();
+
+        public EstadoRepuesto ObtenerEstado()
+        {
+            if (Descontinuado) return EstadoRepuesto.Descontinuado;
+            if (CantidadStock <= 0)
+                return TienePedidoEnCurso ? EstadoRepuesto.Pedido : EstadoRepuesto.Agotado;
+            if (BajoMinimo)
+                return EstadoRepuesto.StockBajo;
+            return EstadoRepuesto.Disponible;
+        }
+        public void Reabastecer(int cantidad)
+        {
+            if (cantidad <= 0)
+                throw new ReglaNegocioException("La cantidad a ingresar debe ser mayor que cero.");
+
+            CantidadStock += cantidad;
+            TienePedidoEnCurso = false;
+        }
     }
 }

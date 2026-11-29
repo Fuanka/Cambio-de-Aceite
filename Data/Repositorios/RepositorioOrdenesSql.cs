@@ -13,10 +13,10 @@ namespace Data.Repositorios
     /// </summary>
     public class RepositorioOrdenesSql(ConexionSql conexion, IRepositorioCatalogo catalogo) : IRepositorioOrdenes
     {
-        // Filas tal como vienen de cada tabla, antes de armar los objetos.
         private sealed record FilaOrden(int Id, int ClienteId, int MotocicletaId, int KilometrajeIngreso, DateTime FechaIngreso,
             string? NumeroAutorizacionExterna, EstadoOrden Estado, decimal ValorTotal, DateTime? FechaCotizacion,
-            DateTime? FechaEntregaPrometida, DateTime? FechaEntregaReal, bool CotizacionDesactualizada);
+            DateTime? FechaEntregaPrometida, DateTime? FechaEntregaReal, bool CotizacionDesactualizada,
+            int? OrdenOrigenGarantiaId, decimal ValorDiagnostico);
 
         private sealed record FilaLinea(int OrdenId, int LineaId, string ServicioCodigo, int MecanicoId, string Diagnostico,
             bool Autorizada, DateTime? FechaAutorizacion, DateTime? FechaEjecucion);
@@ -24,20 +24,19 @@ namespace Data.Repositorios
         private sealed record FilaUso(int OrdenId, int LineaId, string RepuestoCodigo, int Cantidad, decimal PrecioVentaUnitario, bool Descontado);
 
         private sealed record FilaGarantia(int OrdenId, int LineaId, int GarantiaId, DateTime FechaInicio, DateTime FechaVencimiento,
-            int KilometrajeInicio, int KilometrajeLimite, string Condiciones, bool Anulada, string? MotivoAnulacion);
+            int KilometrajeInicio, int KilometrajeLimite, string Condiciones, bool Anulada, string? MotivoAnulacion, string? CodigoRepuestoCubierto);
 
         private const string InsertarOrden =
             "INSERT INTO dbo.OrdenesTrabajo (Id, ClienteId, MotocicletaId, KilometrajeIngreso, FechaIngreso, NumeroAutorizacionExterna, " +
-            "Estado, FechaCotizacion, FechaEntregaPrometida, FechaEntregaReal, ValorTotal, CotizacionDesactualizada) " +
+            "Estado, FechaCotizacion, FechaEntregaPrometida, FechaEntregaReal, ValorTotal, CotizacionDesactualizada, OrdenOrigenGarantiaId, ValorDiagnostico) " +
             "VALUES (@Id, @ClienteId, @MotocicletaId, @KilometrajeIngreso, @FechaIngreso, @NumeroAutorizacionExterna, " +
-            "@Estado, @FechaCotizacion, @FechaEntregaPrometida, @FechaEntregaReal, @ValorTotal, @CotizacionDesactualizada)";
+            "@Estado, @FechaCotizacion, @FechaEntregaPrometida, @FechaEntregaReal, @ValorTotal, @CotizacionDesactualizada, @OrdenOrigenGarantiaId, @ValorDiagnostico)";
 
         private const string ActualizarOrden =
             "UPDATE dbo.OrdenesTrabajo SET Estado = @Estado, FechaCotizacion = @FechaCotizacion, " +
             "FechaEntregaPrometida = @FechaEntregaPrometida, FechaEntregaReal = @FechaEntregaReal, " +
-            "ValorTotal = @ValorTotal, CotizacionDesactualizada = @CotizacionDesactualizada WHERE Id = @Id";
-
-        // ------------------------------------------------------------------ consultas
+            "ValorTotal = @ValorTotal, CotizacionDesactualizada = @CotizacionDesactualizada, " +
+            "OrdenOrigenGarantiaId = @OrdenOrigenGarantiaId, ValorDiagnostico = @ValorDiagnostico WHERE Id = @Id";
 
         public IReadOnlyCollection<OrdenDeTrabajo> ObtenerTodos() => Cargar(null);
 
@@ -60,8 +59,6 @@ namespace Data.Repositorios
             return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
         }
 
-        // ------------------------------------------------------------------ escritura
-
         public void Agregar(OrdenDeTrabajo orden)
         {
             try
@@ -70,7 +67,6 @@ namespace Data.Repositorios
             }
             catch (SqlException ex) when (SqlComandos.EsDuplicado(ex))
             {
-                // El índice único de la base de datos impide dos órdenes abiertas para la misma moto.
                 throw new ConflictoException("La motocicleta ya tiene una orden abierta sin cerrar.");
             }
         }
@@ -92,10 +88,11 @@ namespace Data.Repositorios
                     throw new NoEncontradoException($"No existe la orden {orden.Id}.");
                 }
 
-                // Los hijos se reescriben completos: más simple y seguro que comparar qué cambió.
                 Ejecutar(cn, tx, "DELETE FROM dbo.Garantias WHERE OrdenId = @OrdenId", ("@OrdenId", orden.Id));
                 Ejecutar(cn, tx, "DELETE FROM dbo.UsosRepuesto WHERE OrdenId = @OrdenId", ("@OrdenId", orden.Id));
                 Ejecutar(cn, tx, "DELETE FROM dbo.LineasServicio WHERE OrdenId = @OrdenId", ("@OrdenId", orden.Id));
+                Ejecutar(cn, tx, "DELETE FROM dbo.HistorialEstadosOrden WHERE OrdenId = @OrdenId", ("@OrdenId", orden.Id));
+                Ejecutar(cn, tx, "DELETE FROM dbo.IncidentesTaller WHERE OrdenId = @OrdenId", ("@OrdenId", orden.Id));
 
                 foreach (var linea in orden.Lineas)
                 {
@@ -121,22 +118,41 @@ namespace Data.Repositorios
                     {
                         Ejecutar(cn, tx,
                             "INSERT INTO dbo.Garantias (OrdenId, LineaId, GarantiaId, FechaInicio, FechaVencimiento, KilometrajeInicio, " +
-                            "KilometrajeLimite, Condiciones, Anulada, MotivoAnulacion) " +
+                            "KilometrajeLimite, Condiciones, Anulada, MotivoAnulacion, CodigoRepuestoCubierto) " +
                             "VALUES (@OrdenId, @LineaId, @GarantiaId, @FechaInicio, @FechaVencimiento, @KilometrajeInicio, " +
-                            "@KilometrajeLimite, @Condiciones, @Anulada, @MotivoAnulacion)",
+                            "@KilometrajeLimite, @Condiciones, @Anulada, @MotivoAnulacion, @CodigoRepuestoCubierto)",
                             ("@OrdenId", orden.Id), ("@LineaId", linea.Id), ("@GarantiaId", garantia.Id),
                             ("@FechaInicio", garantia.FechaInicio), ("@FechaVencimiento", garantia.FechaVencimiento),
                             ("@KilometrajeInicio", garantia.KilometrajeInicio), ("@KilometrajeLimite", garantia.KilometrajeLimite),
                             ("@Condiciones", garantia.Condiciones), ("@Anulada", garantia.Anulada),
-                            ("@MotivoAnulacion", garantia.MotivoAnulacion));
+                            ("@MotivoAnulacion", garantia.MotivoAnulacion), ("@CodigoRepuestoCubierto", garantia.CodigoRepuestoCubierto));
                     }
+                }
+
+                foreach (var h in orden.HistorialEstados)
+                {
+                    Ejecutar(cn, tx,
+                        "INSERT INTO dbo.HistorialEstadosOrden (OrdenId, EstadoAnterior, EstadoNuevo, FechaCambio, UsuarioResponsable, RolResponsable, Motivo, MecanicoAnteriorId, MecanicoNuevoId) " +
+                        "VALUES (@OrdenId, @EstadoAnterior, @EstadoNuevo, @FechaCambio, @UsuarioResponsable, @RolResponsable, @Motivo, @MecanicoAnteriorId, @MecanicoNuevoId)",
+                        ("@OrdenId", orden.Id), ("@EstadoAnterior", h.EstadoAnterior.ToString()), ("@EstadoNuevo", h.EstadoNuevo.ToString()),
+                        ("@FechaCambio", h.FechaCambio), ("@UsuarioResponsable", h.UsuarioResponsable), ("@RolResponsable", h.RolResponsable.ToString()),
+                        ("@Motivo", h.Motivo), ("@MecanicoAnteriorId", h.MecanicoAnteriorId), ("@MecanicoNuevoId", h.MecanicoNuevoId));
+                }
+
+                foreach (var inc in orden.Incidentes)
+                {
+                    Ejecutar(cn, tx,
+                        "INSERT INTO dbo.IncidentesTaller (OrdenId, FechaRegistro, DescripcionDano, ResponsableRegistro, CostoAsumidoTaller, Resuelto) " +
+                        "VALUES (@OrdenId, @FechaRegistro, @DescripcionDano, @ResponsableRegistro, @CostoAsumidoTaller, @Resuelto)",
+                        ("@OrdenId", orden.Id), ("@FechaRegistro", inc.FechaRegistro), ("@DescripcionDano", inc.DescripcionDano),
+                        ("@ResponsableRegistro", inc.ResponsableRegistro), ("@CostoAsumidoTaller", inc.CostoAsumidoTaller), ("@Resuelto", inc.Resuelto));
                 }
 
                 tx.Commit();
             }
             catch
             {
-                tx.Rollback(); // si algo falla a la mitad, no queda una orden a medio guardar
+                tx.Rollback();
                 throw;
             }
         }
@@ -160,15 +176,13 @@ namespace Data.Repositorios
             ("@FechaEntregaPrometida", o.FechaEntregaPrometida),
             ("@FechaEntregaReal", o.FechaEntregaReal),
             ("@ValorTotal", o.ValorTotal),
-            ("@CotizacionDesactualizada", o.CotizacionDesactualizada)
+            ("@CotizacionDesactualizada", o.CotizacionDesactualizada),
+            ("@OrdenOrigenGarantiaId", o.OrdenOrigenGarantiaId),
+            ("@ValorDiagnostico", o.ValorDiagnostico)
         ];
 
-        // ------------------------------------------------------------------ lectura
-
-        /// <summary>Trae una orden (o todas) con un solo viaje a la base de datos y arma los objetos.</summary>
         private List<OrdenDeTrabajo> Cargar(int? id)
         {
-            // El catálogo se carga una vez: así dos líneas que usan el mismo repuesto comparten el mismo objeto.
             var servicios = catalogo.ObtenerServicios().ToDictionary(s => s.Codigo);
             var mecanicos = catalogo.ObtenerMecanicos().ToDictionary(m => m.Id);
             var repuestos = catalogo.ObtenerRepuestos().ToDictionary(r => r.Codigo);
@@ -178,20 +192,26 @@ namespace Data.Repositorios
 
             string sql =
                 "SELECT Id, ClienteId, MotocicletaId, KilometrajeIngreso, FechaIngreso, NumeroAutorizacionExterna, Estado, " +
-                "ValorTotal, FechaCotizacion, FechaEntregaPrometida, FechaEntregaReal, CotizacionDesactualizada " +
+                "ValorTotal, FechaCotizacion, FechaEntregaPrometida, FechaEntregaReal, CotizacionDesactualizada, OrdenOrigenGarantiaId, ValorDiagnostico " +
                 "FROM dbo.OrdenesTrabajo " + filtroOrden + "ORDER BY Id; " +
                 "SELECT OrdenId, LineaId, ServicioCodigo, MecanicoId, Diagnostico, Autorizada, FechaAutorizacion, FechaEjecucion " +
                 "FROM dbo.LineasServicio " + filtroHijos + "ORDER BY OrdenId, LineaId; " +
                 "SELECT OrdenId, LineaId, RepuestoCodigo, Cantidad, PrecioVentaUnitario, Descontado " +
                 "FROM dbo.UsosRepuesto " + filtroHijos + "ORDER BY OrdenId, LineaId, Item; " +
                 "SELECT OrdenId, LineaId, GarantiaId, FechaInicio, FechaVencimiento, KilometrajeInicio, KilometrajeLimite, " +
-                "Condiciones, Anulada, MotivoAnulacion " +
-                "FROM dbo.Garantias " + filtroHijos + "ORDER BY OrdenId, LineaId, GarantiaId";
+                "Condiciones, Anulada, MotivoAnulacion, CodigoRepuestoCubierto " +
+                "FROM dbo.Garantias " + filtroHijos + "ORDER BY OrdenId, LineaId, GarantiaId; " +
+                "SELECT Id, OrdenId, EstadoAnterior, EstadoNuevo, FechaCambio, UsuarioResponsable, RolResponsable, Motivo, MecanicoAnteriorId, MecanicoNuevoId " +
+                "FROM dbo.HistorialEstadosOrden " + filtroHijos + "ORDER BY Id; " +
+                "SELECT Id, OrdenId, FechaRegistro, DescripcionDano, ResponsableRegistro, CostoAsumidoTaller, Resuelto " +
+                "FROM dbo.IncidentesTaller " + filtroHijos + "ORDER BY Id";
 
             var filasOrden = new List<FilaOrden>();
             var filasLinea = new List<FilaLinea>();
             var filasUso = new List<FilaUso>();
             var filasGarantia = new List<FilaGarantia>();
+            var historialPorOrden = new List<HistorialEstadoOrden>();
+            var incidentesPorOrden = new List<IncidenteTaller>();
 
             using (var cn = conexion.Abrir())
             using (var cmd = SqlComandos.Crear(cn, sql, null, id.HasValue ? new (string, object?)[] { ("@Id", id.Value) } : Array.Empty<(string, object?)>()))
@@ -201,7 +221,8 @@ namespace Data.Repositorios
                     filasOrden.Add(new FilaOrden(r.Entero("Id"), r.Entero("ClienteId"), r.Entero("MotocicletaId"),
                         r.Entero("KilometrajeIngreso"), r.Fecha("FechaIngreso"), r.TextoONulo("NumeroAutorizacionExterna"),
                         Enum.Parse<EstadoOrden>(r.Texto("Estado")), r.Decimal("ValorTotal"), r.FechaONula("FechaCotizacion"),
-                        r.FechaONula("FechaEntregaPrometida"), r.FechaONula("FechaEntregaReal"), r.Booleano("CotizacionDesactualizada")));
+                        r.FechaONula("FechaEntregaPrometida"), r.FechaONula("FechaEntregaReal"), r.Booleano("CotizacionDesactualizada"),
+                        r.EnteroONulo("OrdenOrigenGarantiaId"), r.Decimal("ValorDiagnostico")));
 
                 r.NextResult();
                 while (r.Read())
@@ -218,7 +239,37 @@ namespace Data.Repositorios
                 while (r.Read())
                     filasGarantia.Add(new FilaGarantia(r.Entero("OrdenId"), r.Entero("LineaId"), r.Entero("GarantiaId"),
                         r.Fecha("FechaInicio"), r.Fecha("FechaVencimiento"), r.Entero("KilometrajeInicio"),
-                        r.Entero("KilometrajeLimite"), r.Texto("Condiciones"), r.Booleano("Anulada"), r.TextoONulo("MotivoAnulacion")));
+                        r.Entero("KilometrajeLimite"), r.Texto("Condiciones"), r.Booleano("Anulada"), r.TextoONulo("MotivoAnulacion"),
+                        r.TextoONulo("CodigoRepuestoCubierto")));
+
+                r.NextResult();
+                while (r.Read())
+                    historialPorOrden.Add(new HistorialEstadoOrden
+                    {
+                        Id = r.Entero("Id"),
+                        OrdenId = r.Entero("OrdenId"),
+                        EstadoAnterior = Enum.Parse<EstadoOrden>(r.Texto("EstadoAnterior")),
+                        EstadoNuevo = Enum.Parse<EstadoOrden>(r.Texto("EstadoNuevo")),
+                        FechaCambio = r.Fecha("FechaCambio"),
+                        UsuarioResponsable = r.Texto("UsuarioResponsable"),
+                        RolResponsable = Enum.Parse<RolUsuario>(r.Texto("RolResponsable")),
+                        Motivo = r.Texto("Motivo"),
+                        MecanicoAnteriorId = r.EnteroONulo("MecanicoAnteriorId"),
+                        MecanicoNuevoId = r.EnteroONulo("MecanicoNuevoId")
+                    });
+
+                r.NextResult();
+                while (r.Read())
+                    incidentesPorOrden.Add(new IncidenteTaller
+                    {
+                        Id = r.Entero("Id"),
+                        OrdenId = r.Entero("OrdenId"),
+                        FechaRegistro = r.Fecha("FechaRegistro"),
+                        DescripcionDano = r.Texto("DescripcionDano"),
+                        ResponsableRegistro = r.Texto("ResponsableRegistro"),
+                        CostoAsumidoTaller = r.Decimal("CostoAsumidoTaller"),
+                        Resuelto = r.Booleano("Resuelto")
+                    });
             }
 
             var ordenes = new List<OrdenDeTrabajo>();
@@ -241,19 +292,25 @@ namespace Data.Repositorios
                         l.Diagnostico, l.Autorizada, l.FechaAutorizacion, l.FechaEjecucion, usos, garantias));
                 }
 
-                ordenes.Add(OrdenDeTrabajo.Restaurar(o.Id, o.ClienteId, o.MotocicletaId, o.KilometrajeIngreso, o.FechaIngreso,
+                var orden = OrdenDeTrabajo.Restaurar(o.Id, o.ClienteId, o.MotocicletaId, o.KilometrajeIngreso, o.FechaIngreso,
                     o.NumeroAutorizacionExterna, o.Estado, o.ValorTotal, o.FechaCotizacion, o.FechaEntregaPrometida,
-                    o.FechaEntregaReal, o.CotizacionDesactualizada, lineas));
+                    o.FechaEntregaReal, o.CotizacionDesactualizada, lineas, o.OrdenOrigenGarantiaId, o.ValorDiagnostico);
+
+                orden.HistorialEstados = historialPorOrden.Where(h => h.OrdenId == o.Id).ToList();
+                orden.Incidentes = incidentesPorOrden.Where(inc => inc.OrdenId == o.Id).ToList();
+                ordenes.Add(orden);
             }
             return ordenes;
         }
 
         private static Garantia RestaurarGarantia(FilaGarantia g)
         {
-            // La garantía se guardó con su fecha y su kilometraje de vencimiento; de ahí salen de nuevo los días y los km.
             int dias = (int)(g.FechaVencimiento - g.FechaInicio).TotalDays;
             int kilometros = g.KilometrajeLimite - g.KilometrajeInicio;
-            var garantia = new Garantia(g.GarantiaId, g.OrdenId, g.LineaId, g.FechaInicio, dias, g.KilometrajeInicio, kilometros, g.Condiciones);
+            var garantia = new Garantia(g.GarantiaId, g.OrdenId, g.LineaId, g.FechaInicio, dias, g.KilometrajeInicio, kilometros, g.Condiciones)
+            {
+                CodigoRepuestoCubierto = g.CodigoRepuestoCubierto
+            };
             if (g.Anulada)
                 garantia.Anular(g.MotivoAnulacion ?? "Garantía anulada");
             return garantia;

@@ -94,5 +94,57 @@ namespace Data.Repositorios
             => new(r.Texto("Codigo"), r.Texto("Nombre"), r.Decimal("PrecioCosto"), r.Decimal("PrecioVenta"),
                    r.Entero("CantidadStock"), r.Entero("StockMinimo"), r.Entero("UnidadesVendidasUltimoTrimestre"),
                    Enum.Parse<OrigenRepuesto>(r.Texto("Origen")));
+
+        public void AgregarMecanico(Mecanico m)
+        {
+            const string sql =
+                "INSERT INTO dbo.Mecanicos (Id, Nombre, Nivel, TarifaPorHora, Disponible) " +
+                "VALUES (@Id, @Nombre, @Nivel, @TarifaPorHora, @Disponible)";
+            using var cn = conexion.Abrir();
+            using var cmd = SqlComandos.Crear(cn, sql, null,
+                ("@Id", m.Id), ("@Nombre", m.Nombre), ("@Nivel", m.Nivel.ToString()),
+                ("@TarifaPorHora", m.TarifaPorHora), ("@Disponible", m.Disponible));
+            cmd.ExecuteNonQuery();
+        }
+
+        public void AgregarServicio(Servicio s)
+        {
+            string tipo = s switch
+            {
+                Preventivo => "Preventivo",
+                Correctivo => "Correctivo",
+                AjusteRapido => "AjusteRapido",
+                _ => throw new ReglaNegocioException("Tipo de servicio no soportado.")
+            };
+            int? kmObj = (s as Preventivo)?.KilometrajeObjetivo;
+
+            const string sql =
+                "INSERT INTO dbo.Servicios (Codigo, Tipo, Nombre, Descripcion, MinutosEstimados, NivelRequerido, KilometrajeObjetivo) " +
+                "VALUES (@Codigo, @Tipo, @Nombre, @Descripcion, @MinutosEstimados, @NivelRequerido, @KilometrajeObjetivo)";
+            using var cn = conexion.Abrir();
+            using var cmd = SqlComandos.Crear(cn, sql, null,
+                ("@Codigo", s.Codigo), ("@Tipo", tipo), ("@Nombre", s.Nombre), ("@Descripcion", s.Descripcion),
+                ("@MinutosEstimados", s.MinutosEstimados), ("@NivelRequerido", s.NivelRequerido.ToString()),
+                ("@KilometrajeObjetivo", kmObj));
+            cmd.ExecuteNonQuery();
+        }
+
+        public void AgregarRepuesto(Repuesto r)
+        {
+            const string sql =
+                "INSERT INTO dbo.Repuestos (Codigo, Nombre, PrecioCosto, PrecioVenta, CantidadStock, StockMinimo, " +
+                "UnidadesVendidasUltimoTrimestre, Origen, GarantiaFabricanteDias, GarantiaFabricanteKm, Descontinuado, TienePedidoEnCurso) " +
+                "VALUES (@Codigo, @Nombre, @PrecioCosto, @PrecioVenta, @CantidadStock, @StockMinimo, " +
+                "@Unidades, @Origen, @GarDias, @GarKm, @Descontinuado, @Pedido)";
+            using var cn = conexion.Abrir();
+            using var cmd = SqlComandos.Crear(cn, sql, null,
+                ("@Codigo", r.Codigo), ("@Nombre", r.Nombre), ("@PrecioCosto", r.PrecioCosto), ("@PrecioVenta", r.PrecioVenta),
+                ("@CantidadStock", r.CantidadStock), ("@StockMinimo", r.StockMinimo), ("@Unidades", r.UnidadesVendidasUltimoTrimestre),
+                ("@Origen", r.Origen.ToString()), ("@GarDias", r.GarantiaFabricanteDias), ("@GarKm", r.GarantiaFabricanteKm),
+                ("@Descontinuado", r.Descontinuado), ("@Pedido", r.TienePedidoEnCurso));
+            cmd.ExecuteNonQuery();
+        }
     }
+
+
 }
